@@ -3,8 +3,10 @@
 # Runs from a crontab to periodically send out a 'proof of life' email
 #
 
+VERSION="1.1"
 scriptname="`basename $0`"
 DEBUG=
+temp_sensor_file="/etc/tempsensor"
 
 # ===== function usage
 
@@ -27,11 +29,18 @@ function read_gpio() {
 
    # hack so Adafruit library can parse what hardware it's running
    # on
-    sudo mount --bind /etc/cpuinfo /proc/cpuinfo
+    if [ $(cat /proc/cpuinfo | grep Hardware | wc -l) != "1" ] ; then
+        # sudo cat /proc/cpuinfo > /etc/cpuinfo
+        # sudo echo -e "\nHardware       : BCM2709" >> /etc/cpuinfo
+        cat /proc/cpuinfo | sudo tee /etc/cpuinfo >/dev/null
+        echo -e "\nHardware       : BCM2709" | sudo tee -a /etc/cpuinfo >/dev/null
+
+        sudo mount --bind /etc/cpuinfo /proc/cpuinfo
+        echo "Mounted cpuinfo with Hardware info"
+	# sudo umount /proc/cpuinfo
+    fi
 
     temp_humid="$($HOME/my-venv/bin/python $HOME/my-venv/dev/gpio_gettemp.py)"
-	    
-    sudo umount /proc/cpuinfo
 }
 
 # ===== function factor_temp
@@ -55,30 +64,39 @@ function temp_sensor() {
     exitcode=1
     
     # read external temperature sensor DHT11 or DHT22
-    if [ -e /etc/cpuinfo ] ; then
+    if [ "$linecnt" = "1" ] && [[ "$sensor_type" = "gpio" ]] ; then
 
         if [ -e $HOME/my-venv/dev ] ; then
-
 	    read_gpio
 	    factor_temp
 	    exitcode=0
 	else
 	    echo "Virtual dev python directory not installed."
 	fi
-    else
-        echo "File /etc/cpuinfo does not exist"
+    elif [ "$linecnt" = "1" ] && [[ "$sensor_type" = "i2c" ]] ; then
+
 	# echo "Try reading i2c buss"
 	    is_i2c=$(raspi-config nonint get_i2c)
 	    if [ $is_i2c = 0 ] ; then
 	        echo "I2C enabled"
-		read_i2c
-		# debug
-		# echo "$temp_humid"
-		factor_temp
-		exitcode=0
+	        if [ -e $HOME/my-venv/dev ] ; then
+        	    read_i2c
+		    # debug
+		    # echo "$temp_humid"
+		    factor_temp
+		    exitcode=0
+	        else
+	            echo "Virtual dev python directory not installed."
+        	fi
 	    else
 	        echo "I2C NOT enabled"
 	    fi
+    else
+        if [ "$linecnt" = "1" ] && [[ "$sensor_type" = "none" ]] ; then
+	    echo "No temperature sensor installed"
+	else
+	    echo "Can not parse temperature sensor config file: $sensor_type"
+	fi
     fi
     return $exitcode 
 }
@@ -115,6 +133,15 @@ while [[ $# -gt 0 ]] ; do
 shift # past argument or value
 done
 
+# Parse temperature sensor config file
+
+linecnt=$(wc -l $temp_sensor_file | cut -d' ' -f1)
+sensor_type=$(cat $temp_sensor_file)
+
+# echo "DEBUG: lines in temperature sensor cfg file: $linecnt"
+# echo "DEBUG: Contents of temperaature sensor cfg file: $sensor_type"
+
+
 # is ax.25 support still in the kernel
 #
 # lsmod | grep -i ax25
@@ -143,7 +170,7 @@ fi
     fi
     f_temp=$(( ( 9 * f_temp +160 ) / 5 ));
     
-    echo "$(date): CPU temp: $c_temp C, $f_temp F"
+    echo "$(date): version: $VERSION, CPU temp: $c_temp C, $f_temp F"
     temp_sensor
     retcode=$?
     # echo "DEBUG: temp_sensor ret code: $retcode"
