@@ -3,16 +3,23 @@
 # Runs from a crontab to periodically send out a 'proof of life' email
 #
 
-VERSION="1.1"
+VERSION="1.2"
 scriptname="`basename $0`"
 DEBUG=
 temp_sensor_file="/etc/tempsensor"
+send_option="0" # default to send an email
+# option 1 is DEBUG just display result
+# option 2 is copy to a file
 
 # ===== function usage
 
 function usage() {
    echo "Usage: $scriptname [-d]" >&2
    echo "   -d          set debug flag"
+   echo "   -o <num>    set option number"
+   echo "               0  Send an email"
+   echo "               1  Display locally only (same as debug)"
+   echo "               2  Copy to depot file"
    echo
 }
 
@@ -124,6 +131,17 @@ while [[ $# -gt 0 ]] ; do
         DEBUG=1
         echo "Set debug flag"
         ;;
+      -o|--option)
+        send_option="$2"
+	shift # past argument
+        # if (( $2 )) ; then
+	
+        if [ -n "$send_option" ] && [ "$send_option" -eq "$send_option" ] 2>/dev/null; then
+	    echo "option $send_option is a number"
+	else
+	    echo "option $send_option is NOT numeric"
+	fi
+        ;;
       *)
 	echo "Unknown command line option: $key"
 	usage
@@ -170,7 +188,8 @@ fi
     fi
     f_temp=$(( ( 9 * f_temp +160 ) / 5 ));
     
-    echo "$(date): version: $VERSION, CPU temp: $c_temp C, $f_temp F"
+    echo "$(date): version: $VERSION, host: $(hostname)"
+    echo "CPU temp: $c_temp C, $f_temp F"
     temp_sensor
     retcode=$?
     # echo "DEBUG: temp_sensor ret code: $retcode"
@@ -182,11 +201,14 @@ fi
     fi
     echo
 
+    # Get Lan internete address
+    # ip addr show dev eth0 | grep "inet " | grep -Po '(\d+\.){3}\d+' | head -1
     my_wlanip=$(ip a show | grep -i "inet " | grep -i "wlan0" | sed 's/^[[:space:]]*//' | cut -d ' ' -f2 | cut -d '/' -f1)
     my_lanip=$(ip route get 1.1 | awk '{print $7; exit}')
+    my_subnet="$(ip addr show dev eth0 | grep "inet " | grep -Po '(\d+\.){2}\d+' | head -1)"    
     external_ip=$(curl -s https://ifconfig.me)
 
-    echo "Internal IP address: lan: $my_lanip, WiFi: $my_wlanip"
+    echo "Internal IP address: lan: $my_lanip, subnet: $my_subnet, WiFi: $my_wlanip"
     echo "External IP address: $external_ip"
     echo
     echo "Running on: $(uname -s), ver: $(cat /etc/*version), kernel ver: $(uname -r)"
@@ -217,7 +239,38 @@ fi
 if [ ! -z "$DEBUG" ] ; then
     cat "$MSGFILE"
 else
-    # Send an email using mutt & postfix
-    mutt  -s "$subject" "$target" < "$MSGFILE"
-    echo "mutt return: $?"
+    case $send_option in
+      0)
+        # Send an email using mutt & postfix
+        mutt  -s "$subject" "$target" < "$MSGFILE"
+        echo "mutt return: $?"
+      ;;
+      1)
+        # same as DEBUG
+        cat $MSGFILE
+      ;;
+      2)
+        # Copy to depot file
+	prefix=$(basename "$scriptname" .sh)
+	suffix=$(date +"%H%M")
+	depot_file=$(echo "$prefix""_""$suffix.txt")
+	echo "Copying to file: /tmp/$depot_file"
+	
+	cp "$MSGFILE" "/tmp/$depot_file"
+	if [ "$?" -ne 0 ] ; then
+	    echo "Failed to copy MSGFILE to depot_file"
+        fi
+      ;;
+        
+      *)
+            echo "Undefined Argument: $send_option"
+            usage
+            exit 1
+      ;;
+    esac
+    shift # past argument or value
+fi
+
+if [ -e $MSGFILE ] ; then
+    rm $MSGFILE
 fi
