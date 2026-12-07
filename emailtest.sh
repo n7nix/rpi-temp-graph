@@ -3,7 +3,7 @@
 # Runs from a crontab to periodically send out a 'proof of life' email
 #
 
-VERSION="1.2"
+VERSION="1.3"
 scriptname="`basename $0`"
 DEBUG=
 temp_sensor_file="/etc/tempsensor"
@@ -14,7 +14,7 @@ send_option="0" # default to send an email
 # ===== function usage
 
 function usage() {
-   echo "Usage: $scriptname [-d]" >&2
+   echo "Usage: $scriptname [-d] [-o <num>]" >&2
    echo "   -d          set debug flag"
    echo "   -o <num>    set option number"
    echo "               0  Send an email"
@@ -22,6 +22,9 @@ function usage() {
    echo "               2  Copy to depot file"
    echo
 }
+
+# ===== function debugecho
+function dbgecho { if [ ! -z "$DEBUG" ] ; then echo "$*"; fi }
 
 # ===== function read_i2c
 
@@ -108,6 +111,42 @@ function temp_sensor() {
     return $exitcode 
 }
 
+# ===== function send_to_remote
+
+function send_to_remote() {
+
+    rsync -av -e ssh $depot_file pi@10.0.1.35:/tmp
+    if [ "$?" -ne 0 ] ; then
+        echo "Failed to copy $MSGFILE to $depot_file"
+    fi
+}
+
+# ===== function concat_maiol
+
+function concat_mail() {
+
+    {
+        echo
+	echo "============================="
+	echo
+    } >> $depot_file
+
+    # Build remote file name
+    remote_file=$(echo "tempchk2""_""$suffix.txt")
+
+#    echo "DEBUG: about to concatenate files:" /tmp/$remote_file to $depot_file
+    
+    cat /tmp/$remote_file >> $depot_file
+
+#    echo "DEBUG: remote file: /tmp/$remote_file, depot file $depot_file"
+#    echo " == depot file contents"
+#    cat $depot_file
+    
+    # Send an email using mutt & postfix
+    mutt  -s "$subject" "$target" < "$depot_file"
+    echo "mutt return: $?"
+}
+
 # ==== Main
 
 # MSGFILE="emailtemp.txt"
@@ -137,7 +176,7 @@ while [[ $# -gt 0 ]] ; do
         # if (( $2 )) ; then
 	
         if [ -n "$send_option" ] && [ "$send_option" -eq "$send_option" ] 2>/dev/null; then
-	    echo "option $send_option is a number"
+	    dbgecho "option $send_option is a number"
 	else
 	    echo "option $send_option is NOT numeric"
 	fi
@@ -151,10 +190,16 @@ while [[ $# -gt 0 ]] ; do
 shift # past argument or value
 done
 
-# Parse temperature sensor config file
 
-linecnt=$(wc -l $temp_sensor_file | cut -d' ' -f1)
-sensor_type=$(cat $temp_sensor_file)
+if [ -e $temp_sensor_file ] ; then
+    # Parse temperature sensor config file
+
+    linecnt=$(wc -l $temp_sensor_file | cut -d' ' -f1)
+    sensor_type=$(cat $temp_sensor_file)
+else
+    linecnt=0
+    sensor_type="none"
+fi
 
 # echo "DEBUG: lines in temperature sensor cfg file: $linecnt"
 # echo "DEBUG: Contents of temperaature sensor cfg file: $sensor_type"
@@ -214,6 +259,9 @@ fi
     echo "Running on: $(uname -s), ver: $(cat /etc/*version), kernel ver: $(uname -r)"
     echo "$($HOME/bin/piver.sh)"
 
+    disk_usage=$(df -h / | awk 'NR==2 {print $5}')
+    echo "Disk usage: $disk_usage"
+
     # Watchdog timer
     RSTS_REG=$(vcgencmd get_rsts)
 
@@ -251,15 +299,24 @@ else
       ;;
       2)
         # Copy to depot file
-	prefix=$(basename "$scriptname" .sh)
-	suffix=$(date +"%H%M")
-	depot_file=$(echo "$prefix""_""$suffix.txt")
-	echo "Copying to file: /tmp/$depot_file"
+#	prefix=$(basename "$scriptname" .sh)
+	prefix=$(hostname)
+	suffix=$(date +"%H")
+	depot_file=$(echo "/tmp/$prefix""_""$suffix.txt")
+	dbgecho "DEBUG: Copying to file: $depot_file"
 	
-	cp "$MSGFILE" "/tmp/$depot_file"
+	cp "$MSGFILE" "$depot_file"
 	if [ "$?" -ne 0 ] ; then
-	    echo "Failed to copy MSGFILE to depot_file"
+	    echo "Failed to copy $MSGFILE to $depot_file"
         fi
+
+	if [ "$(hostname)" != "anacortes" ] ; then
+	    echo "Running as a remote"
+	    send_to_remote
+        else
+	    echo "Running as anacortes"
+	    concat_mail
+	fi
       ;;
         
       *)
