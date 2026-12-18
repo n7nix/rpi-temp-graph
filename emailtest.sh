@@ -3,7 +3,7 @@
 # Runs from a crontab to periodically send out a 'proof of life' email
 #
 
-VERSION="1.3"
+VERSION="1.4"
 scriptname="`basename $0`"
 DEBUG=
 temp_sensor_file="/etc/tempsensor"
@@ -112,32 +112,73 @@ function temp_sensor() {
 }
 
 # ===== function send_to_remote
+# 10.0.1.35 is IP address of host anacortes
 
 function send_to_remote() {
 
-    rsync -av -e ssh $depot_file pi@10.0.1.35:/tmp
+    if [ "$my_subnet" = "10.0.1" ] ; then
+        # Send to hostname anacortes
+        send_to_addr="pi@10.0.1.35"
+    elif  [ "$my_subnet" = "10.0.42" ] ; then
+        # Send to hostname kielhaven
+	send_to_addr="pi@10.0.42.154"
+    else
+        echo "Do not recognize subnet: $my_subnet"
+    fi
+
+    rsync -av -e ssh $depot_file $send_to_addr:/tmp
+    dbgecho "Sending file to $send_to_addr"
+    
     if [ "$?" -ne 0 ] ; then
         echo "Failed to copy $MSGFILE to $depot_file"
     fi
 }
 
-# ===== function concat_maiol
+# ===== function build_depot_file
 
-function concat_mail() {
+function build_depot_file() {
 
+    # make file name of file rsync'd to this hosts /tmp directory
+    remote_file=$(echo "$remote_host""_""$suffix.txt")
+
+    dbgecho "DEBUG: about to concatenate files: /tmp/$remote_file to $depot_file"
+    
+    cat /tmp/$remote_file >> $depot_file
+}
+
+# ===== function separater_string
+
+function seperater_string() {
     {
         echo
 	echo "============================="
 	echo
     } >> $depot_file
+}
+
+# ===== function concat_mail
+
+function concat_mail() {
 
     # Build remote file name
-    remote_file=$(echo "tempchk2""_""$suffix.txt")
+    if [ "$my_subnet" = "10.0.1" ] ; then
+        remote_host="tempchk2"
+	
+	seperater_string
+	build_depot_file
+    elif  [ "$my_subnet" = "10.0.42" ] ; then
+        for remote_host in "tempchk1" "rpi5" "ke7kml" ; do
+            echo $remote_host
+	    
+	    seperater_string
+    	    build_depot_file
+        done
+    else
+        echo "Do not recognize subnet: $my_subnet"
+	exit 1
+    fi
 
-#    echo "DEBUG: about to concatenate files:" /tmp/$remote_file to $depot_file
     
-    cat /tmp/$remote_file >> $depot_file
-
 #    echo "DEBUG: remote file: /tmp/$remote_file, depot file $depot_file"
 #    echo " == depot file contents"
 #    cat $depot_file
@@ -149,7 +190,6 @@ function concat_mail() {
 
 # ==== Main
 
-# MSGFILE="emailtemp.txt"
 # Create a temporary file
 MSGFILE=$(mktemp /tmp/$scriptname.XXXXXX)
 
@@ -179,7 +219,13 @@ while [[ $# -gt 0 ]] ; do
 	    dbgecho "option $send_option is a number"
 	else
 	    echo "option $send_option is NOT numeric"
+	    usage
+	    exit 1
 	fi
+	;;
+      -v|--version)
+        echo "version: $VERSION"
+	exit 0
         ;;
       *)
 	echo "Unknown command line option: $key"
@@ -220,6 +266,8 @@ if [ "$(uname -s)" = "Darwin" ]; then
     echo "Running on macOS"
 fi
 
+my_subnet="$(ip addr show dev eth0 | grep "inet " | grep -Po '(\d+\.){2}\d+' | head -1)"    
+
 {
     # vcgencmd is Raspberry Pi only
     # convert to Fahrenheit, see dht11/dht11_temp.c
@@ -250,7 +298,7 @@ fi
     # ip addr show dev eth0 | grep "inet " | grep -Po '(\d+\.){3}\d+' | head -1
     my_wlanip=$(ip a show | grep -i "inet " | grep -i "wlan0" | sed 's/^[[:space:]]*//' | cut -d ' ' -f2 | cut -d '/' -f1)
     my_lanip=$(ip route get 1.1 | awk '{print $7; exit}')
-    my_subnet="$(ip addr show dev eth0 | grep "inet " | grep -Po '(\d+\.){2}\d+' | head -1)"    
+
     external_ip=$(curl -s https://ifconfig.me)
 
     echo "Internal IP address: lan: $my_lanip, subnet: $my_subnet, WiFi: $my_wlanip"
@@ -285,8 +333,11 @@ fi
 
 # Debug mode only display generated MSG file
 if [ ! -z "$DEBUG" ] ; then
+    echo " ===== MSGFILE ====="
     cat "$MSGFILE"
-else
+    echo " ===== end MSGFILE ====="
+fi
+
     case $send_option in
       0)
         # Send an email using mutt & postfix
@@ -310,7 +361,7 @@ else
 	    echo "Failed to copy $MSGFILE to $depot_file"
         fi
 
-	if [ "$(hostname)" != "anacortes" ] ; then
+	if [ "$(hostname)" != "anacortes" ]  && [ "$(hostname)" != "kielhaven" ]  ; then
 	    echo "Running as a remote"
 	    send_to_remote
         else
@@ -326,7 +377,6 @@ else
       ;;
     esac
     shift # past argument or value
-fi
 
 if [ -e $MSGFILE ] ; then
     rm $MSGFILE
