@@ -32,7 +32,6 @@ function read_i2c() {
     temp_humid="$($HOME/my-venv/bin/python $HOME/my-venv/dev/i2c_gettemp.py)"
 }
 
-
 # ===== function read_gpio
 
 function read_gpio() {
@@ -58,13 +57,15 @@ function read_gpio() {
 function factor_temp() {
 
     degrees_celsius="$(echo $temp_humid | cut -d'=' -f2 | cut -d'*' -f1)"
+
     # debug
     # echo "degrees_celsius:$degrees_celsius"
     # $(echo "scale=2; $C * 9/5 + 32" | bc) to ensure precision.
-	
-     degrees_fahrenheit=$(echo "scale=2; $degrees_celsius * 9/5 + 32" | bc)
-     # debug
-     # echo "degrees_fahrenheit: $degrees_fahrenheit"
+
+    degrees_fahrenheit=$(echo "scale=2; $degrees_celsius * 9/5 + 32" | bc)
+
+    # debug
+    # echo "degrees_fahrenheit: $degrees_fahrenheit"
 }
 
 # ===== function temp_sensor
@@ -72,7 +73,7 @@ function factor_temp() {
 function temp_sensor() {
 
     exitcode=1
-    
+
     # read external temperature sensor DHT11 or DHT22
     if [ "$linecnt" = "1" ] && [[ "$sensor_type" = "gpio" ]] ; then
 
@@ -108,7 +109,7 @@ function temp_sensor() {
 	    echo "Can not parse temperature sensor config file: $sensor_type"
 	fi
     fi
-    return $exitcode 
+    return $exitcode
 }
 
 # ===== function send_to_remote
@@ -128,7 +129,7 @@ function send_to_remote() {
 
     rsync -av -e ssh $depot_file $send_to_addr:/tmp
     dbgecho "Sending file to $send_to_addr"
-    
+
     if [ "$?" -ne 0 ] ; then
         echo "Failed to copy $MSGFILE to $depot_file"
     fi
@@ -142,7 +143,7 @@ function build_depot_file() {
     remote_file=$(echo "$remote_host""_""$suffix.txt")
 
     dbgecho "DEBUG: about to concatenate files: /tmp/$remote_file to $depot_file"
-    
+
     cat /tmp/$remote_file >> $depot_file
 }
 
@@ -163,13 +164,13 @@ function concat_mail() {
     # Build remote file name
     if [ "$my_subnet" = "10.0.1" ] ; then
         remote_host="tempchk2"
-	
+
 	seperater_string
 	build_depot_file
     elif  [ "$my_subnet" = "10.0.42" ] ; then
         for remote_host in "tempchk1" "rpi5" "ke7kml" ; do
             echo $remote_host
-	    
+
 	    seperater_string
     	    build_depot_file
         done
@@ -178,11 +179,11 @@ function concat_mail() {
 	exit 1
     fi
 
-    
+
 #    echo "DEBUG: remote file: /tmp/$remote_file, depot file $depot_file"
 #    echo " == depot file contents"
 #    cat $depot_file
-    
+
     # Send an email using mutt & postfix
     mutt  -s "$subject" "$target" < "$depot_file"
     echo "mutt return: $?"
@@ -214,7 +215,7 @@ while [[ $# -gt 0 ]] ; do
         send_option="$2"
 	shift # past argument
         # if (( $2 )) ; then
-	
+
         if [ -n "$send_option" ] && [ "$send_option" -eq "$send_option" ] 2>/dev/null; then
 	    dbgecho "option $send_option is a number"
 	else
@@ -266,7 +267,7 @@ if [ "$(uname -s)" = "Darwin" ]; then
     echo "Running on macOS"
 fi
 
-my_subnet="$(ip addr show dev eth0 | grep "inet " | grep -Po '(\d+\.){2}\d+' | head -1)"    
+my_subnet="$(ip addr show dev eth0 | grep "inet " | grep -Po '(\d+\.){2}\d+' | head -1)"
 
 {
     # vcgencmd is Raspberry Pi only
@@ -280,7 +281,7 @@ my_subnet="$(ip addr show dev eth0 | grep "inet " | grep -Po '(\d+\.){2}\d+' | h
         ((f_temp++));
     fi
     f_temp=$(( ( 9 * f_temp +160 ) / 5 ));
-    
+
     echo "$(date): version: $VERSION, host: $(hostname)"
     echo "CPU temp: $c_temp C, $f_temp F"
     temp_sensor
@@ -317,7 +318,7 @@ my_subnet="$(ip addr show dev eth0 | grep "inet " | grep -Po '(\d+\.){2}\d+' | h
     UP_TIME="$(uptime -p)"
     echo
     echo "=== RSTS: $RSTS_REG, reboot count: $REBOOT_CNT, $UP_TIME"
-    
+
     rsts_val=$(echo $RSTS_REG | cut -d'=' -f 2)
     if [ "$rsts_val" == "1000" ] ; then
         echo "restart due to a power-on reset"
@@ -355,7 +356,7 @@ fi
 	suffix=$(date +"%H")
 	depot_file=$(echo "/tmp/$prefix""_""$suffix.txt")
 	dbgecho "DEBUG: Copying to file: $depot_file"
-	
+
 	cp "$MSGFILE" "$depot_file"
 	if [ "$?" -ne 0 ] ; then
 	    echo "Failed to copy $MSGFILE to $depot_file"
@@ -369,7 +370,7 @@ fi
 	    concat_mail
 	fi
       ;;
-        
+
       *)
             echo "Undefined Argument: $send_option"
             usage
